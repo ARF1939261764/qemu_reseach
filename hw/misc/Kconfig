@@ -240,4 +240,10 @@ config IOSB
 config XLNX_VERSAL_TRNG
     bool
 
+config CONFIG_VIRT_FOO
+    bool
+    default y
+
 source macio/Kconfig
+
+

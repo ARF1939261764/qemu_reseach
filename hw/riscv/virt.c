@@ -89,6 +89,7 @@ static const MemMapEntry virt_memmap[] = {
     [VIRT_PCIE_PIO] =     {  0x3000000,       0x10000 },
     [VIRT_IOMMU_SYS] =    {  0x3010000,        0x1000 },
     [VIRT_PLATFORM_BUS] = {  0x4000000,     0x2000000 },
+    [VIRT_FOO] =          {  0xb000000,     0x1000000 },
     [VIRT_PLIC] =         {  0xc000000, VIRT_PLIC_SIZE(VIRT_CPUS_MAX * 2) },
     [VIRT_APLIC_M] =      {  0xc000000, APLIC_SIZE(VIRT_CPUS_MAX) },
     [VIRT_APLIC_S] =      {  0xd000000, APLIC_SIZE(VIRT_CPUS_MAX) },
@@ -956,6 +957,33 @@ static void create_fdt_reset(RISCVVirtState *s, uint32_t *phandle)
     g_free(name);
 }
 
+static void create_fdt_virt_foo_device(RISCVVirtState *s, const MemMapEntry *memmap,
+                            uint32_t irq_mmio_phandle)
+{
+    hwaddr base = memmap[VIRT_FOO].base;
+    hwaddr size = memmap[VIRT_FOO].size;
+    MachineState *ms = MACHINE(s);
+    char *nodename;
+    
+    /*
+     * virt-foo@0b000000 {
+     *         compatible = "virt-foo";
+     *         reg = <0x0b000000 0x200>;
+     *         interrupt-parent = <&gic>;
+     *         interrupts = <176>;
+     * }
+     */
+    nodename = g_strdup_printf("/virt_foo@%lx",(long)memmap[VIRT_FOO].base);
+    qemu_fdt_add_subnode(ms->fdt, nodename);
+    qemu_fdt_setprop_string(ms->fdt, nodename, "compatible", "virt-foo");
+    qemu_fdt_setprop_sized_cells(ms->fdt, nodename, "reg", 2, base, 2, size);
+    qemu_fdt_setprop_cell(ms->fdt, nodename, "interrupt-parent", irq_mmio_phandle);
+    qemu_fdt_setprop_cells(ms->fdt, nodename, "interrupts",
+                           VIRT_FOO, 0x4);
+
+    g_free(nodename);
+}
+
 static void create_fdt_uart(RISCVVirtState *s,
                             uint32_t irq_mmio_phandle)
 {
@@ -1151,6 +1179,8 @@ static void finalize_fdt(RISCVVirtState *s)
     create_fdt_uart(s, irq_mmio_phandle);
 
     create_fdt_rtc(s, irq_mmio_phandle);
+
+    create_fdt_virt_foo_device(s, s->memmap, irq_mmio_phandle);
 }
 
 static void create_fdt(RISCVVirtState *s)
@@ -1530,7 +1560,7 @@ static void virt_machine_init(MachineState *machine)
     RISCVVirtState *s = RISCV_VIRT_MACHINE(machine);
     MemoryRegion *system_memory = get_system_memory();
     MemoryRegion *mask_rom = g_new(MemoryRegion, 1);
-    DeviceState *mmio_irqchip, *virtio_irqchip, *pcie_irqchip;
+    DeviceState *mmio_irqchip, *virtio_irqchip, *pcie_irqchip,*foo_irq_chip;
     int i, base_hartid, hart_count;
     int socket_count = riscv_socket_count(machine);
 
@@ -1549,7 +1579,7 @@ static void virt_machine_init(MachineState *machine)
     }
 
     /* Initialize sockets */
-    mmio_irqchip = virtio_irqchip = pcie_irqchip = NULL;
+    foo_irq_chip = mmio_irqchip = virtio_irqchip = pcie_irqchip = NULL;
     for (i = 0; i < socket_count; i++) {
         g_autofree char *soc_name = g_strdup_printf("soc%d", i);
 
@@ -1634,6 +1664,7 @@ static void virt_machine_init(MachineState *machine)
             mmio_irqchip = s->irqchip[i];
             virtio_irqchip = s->irqchip[i];
             pcie_irqchip = s->irqchip[i];
+            foo_irq_chip = s->irqchip[i];
         }
         if (i == 1) {
             virtio_irqchip = s->irqchip[i];
@@ -1696,6 +1727,9 @@ static void virt_machine_init(MachineState *machine)
             s->memmap[VIRT_VIRTIO].base + i * s->memmap[VIRT_VIRTIO].size,
             qdev_get_gpio_in(virtio_irqchip, VIRTIO_IRQ + i));
     }
+
+    sysbus_create_simple("virt-foo",s->memmap[VIRT_FOO].base,
+        qdev_get_gpio_in(DEVICE(foo_irq_chip),VIRT_FOO_IRQ));
 
     gpex_pcie_init(system_memory, pcie_irqchip, s);
 
